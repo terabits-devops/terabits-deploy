@@ -61,7 +61,7 @@ jobs:
             prom/prometheus:latest check config /cfg/prometheus.yml
 
   # 2. Testa e empacota o frontend e o backend da plataforma.
-  #    Enquanto a pasta não tiver código, a etapa só avisa e passa.
+  #    Se a pasta não existir ou não tiver código, a etapa só avisa e passa.
   aplicacoes:
     name: App ${{ matrix.app }}
     runs-on: ubuntu-latest
@@ -74,9 +74,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    defaults:
-      run:
-        working-directory: ${{ matrix.app }}
     env:
       IMAGE: ghcr.io/terabits-devops/terabits-${{ matrix.app }}
 
@@ -87,6 +84,11 @@ jobs:
       - name: Detectar a tecnologia da pasta
         id: stack
         run: |
+          if [ ! -d "${{ matrix.app }}" ]; then
+            echo "A pasta ${{ matrix.app }}/ ainda não existe. Nada para testar por enquanto."
+            exit 0
+          fi
+          cd "${{ matrix.app }}"
           achou=false
           if [ -f package.json ];     then echo "node=true"   >> "$GITHUB_OUTPUT"; achou=true; fi
           if [ -f requirements.txt ]; then echo "python=true" >> "$GITHUB_OUTPUT"; achou=true; fi
@@ -105,6 +107,7 @@ jobs:
 
       - name: Node - instalar, lint, testes e build
         if: steps.stack.outputs.node == 'true'
+        working-directory: ${{ matrix.app }}
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
           npm run lint --if-present
@@ -113,6 +116,7 @@ jobs:
 
       - name: Node - auditoria de dependências
         if: steps.stack.outputs.node == 'true'
+        working-directory: ${{ matrix.app }}
         run: npm audit --audit-level=high
 
       # ---------- Python ----------
@@ -124,6 +128,7 @@ jobs:
 
       - name: Python - instalar, segurança e testes
         if: steps.stack.outputs.python == 'true'
+        working-directory: ${{ matrix.app }}
         run: |
           pip install -r requirements.txt bandit pip-audit
           bandit -r . -x ./tests,./.venv
@@ -144,11 +149,13 @@ jobs:
 
       - name: Java - build e testes (Maven)
         if: steps.stack.outputs.java == 'true'
+        working-directory: ${{ matrix.app }}
         run: mvn -B verify
 
       # ---------- Imagem Docker e GHCR ----------
       - name: Build da imagem Docker
         if: steps.stack.outputs.docker == 'true'
+        working-directory: ${{ matrix.app }}
         run: docker build --build-arg APP_VERSION=${{ github.sha }} -t $IMAGE:${{ github.sha }} .
 
       - name: Login no GHCR
@@ -161,4 +168,5 @@ jobs:
 
       - name: Publicar imagem no GHCR
         if: steps.stack.outputs.docker == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: ${{ matrix.app }}
         run: docker push $IMAGE:${{ github.sha }}
